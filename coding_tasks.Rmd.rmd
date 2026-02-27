@@ -1,0 +1,148 @@
+---
+title: "Collembola modelling"
+output: html_document
+date: "2026-02-27"
+---
+
+## **1. Define the general step function**
+
+Goal: one function that can generate both A_T (temperature) and A_SM (soil moisture).
+
+```{r}
+f_step <- function(x, a1, a2, b1, b2, h, m, l) {
+  y <- rep(l, length(x))                       # start with low value
+  y[x >= b1 & x <  a1] <- m                    # medium left side
+  y[x >  a2 & x <= b2] <- m                    # medium right side
+  y[x >= a1 & x <= a2] <- h                    # high middle
+  return(y)
+}
+
+```
+
+How to use it:
+
+-   For temperature A_T: “best” 20–30 °C = 1, “ok” 5–20 °C = 0.6, rest 0.2.
+
+```{r}
+Tvals <- seq(0, 40, by = 0.1)
+AT    <- f_step(Tvals,
+                a1 = 20, a2 = 30,
+                b1 = 5,  b2 = 30,
+                h  = 1.0, m = 0.6, l = 0.2)
+
+plot(Tvals, AT, type = "l",
+     xlab = "Temperature (°C)", ylab = "A_T")
+
+```
+
+-   For soil moisture A_SM: “best” 0–0.005 MPa = 1, “ok” 0.005–0.72 MPa = 0.6, rest 0.2.
+
+```{r}
+SMvals <- seq(0, 1, by = 0.001)
+ASM    <- f_step(SMvals,
+                 a1 = 0.000, a2 = 0.005,
+                 b1 = 0.005, b2 = 0.720,
+                 h  = 1.0, m = 0.6, l = 0.2)
+
+plot(SMvals, ASM, type = "l",
+     xlab = "Soil moisture (MPa)", ylab = "A_SM")
+
+```
+
+## **2. Define and test the trapezoid function "**f(x,x1,x2,x3,x4,y1,y2,y3)
+
+hint: make the response smooth (no jumps), with a trapezoid shape between 5 and 35 °C, flat top between 20 and 30 °C, amplitude from about 0.2 up to 1.0.
+
+Here is a simple trapezoid that is 0 outside [x1,x4][x1,x4] and has a flat top at height `y2` between `x2` and `x3`. To keep it simple, let it rise from 0 to `y2` between `x1` and `x2`, and fall back to 0 between `x3` and `x4`:
+
+```{r}
+f_trapezoid <- function(x, x1, x2, x3, x4, y1, y2, y3) {
+  y <- numeric(length(x))
+
+  # left low plateau
+  left_low <- x <= x1
+  y[left_low] <- y1
+
+  # rising edge: y1 -> y2
+  rise1 <- x > x1 & x <= x2
+  y[rise1] <- y1 + (y2 - y1) * (x[rise1] - x1) / (x2 - x1)
+
+  # middle plateau: y2
+  mid <- x > x2 & x <= x3
+  y[mid] <- y2
+
+  # falling edge: y2 -> y1
+  fall1 <- x > x3 & x < x4
+  y[fall1] <- y2 + (y1 - y2) * (x[fall1] - x3) / (x4 - x3)
+
+  # right low plateau
+  right_low <- x >= x4
+  y[right_low] <- y1
+
+  # now lift the top from y2 to y3 with a simple scaling if you need 3 levels:
+  # (this line is optional, depending on how your supervisor defines y3)
+  # y <- y1 + (y / max(y)) * (y3 - y1)
+
+  return(y)
+}
+
+
+```
+
+Now plot f(x,5,20,30,35,0.2,0.6,1.0) for x from 0 to 35
+
+```{r}
+x <- seq(0, 35, by = 0.1)
+y <- f_trapezoid(x,
+                 x1 = 5, x2 = 20, x3 = 30, x4 = 35,
+                 y1 = 0.2, y2 = 0.6, y3 = 1.0)
+
+plot(x, y, type = "l",
+     xlab = "x (e.g. T in °C)",
+     ylab = "f(x)",
+     main = "Trapezoid f(x, 5, 20, 30, 35, 0.2, 0.6, 1.0)")
+abline(v = c(5, 20, 30, 35), lty = 3, col = "grey")
+
+
+
+```
+
+## **3. ET function and plot**
+
+Equation (with LAI), the ET equation:
+
+![](images/Skærmbillede%202026-02-27%20113737.png)
+
+```{r}
+ET <- function(T, LAI) {
+  base <- 1.1 - 1.1 * exp(-1.5 * LAI)
+
+  coeff <- ifelse(T < 10, 1.5,
+                  ifelse(T <= 30, 3.0, 5.5))
+
+  return(base * coeff)
+}
+
+```
+
+Test for LAI in 0–10 at three temperatures (below 10, between 10–30, above 30):
+
+```{r}
+LAI_vals <- seq(0, 10, by = 0.1)
+
+ET_T5  <- ET(T = 5,  LAI = LAI_vals)
+ET_T20 <- ET(T = 20, LAI = LAI_vals)
+ET_T35 <- ET(T = 35, LAI = LAI_vals)
+
+plot(LAI_vals, ET_T5, type = "l",
+     xlab = "LAI", ylab = "ET",
+     ylim = range(c(ET_T5, ET_T20, ET_T35)),
+     col = "blue")
+lines(LAI_vals, ET_T20, col = "red")
+lines(LAI_vals, ET_T35, col = "darkgreen")
+legend("bottomright",
+       legend = c("T = 5 °C", "T = 20 °C", "T = 35 °C"),
+       col = c("blue", "red", "darkgreen"),
+       lty = 1)
+
+```
