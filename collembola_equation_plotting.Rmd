@@ -1,0 +1,749 @@
+---
+title: "Collembola_equations_plot"
+output: html_document
+date: "2026-03-04"
+---
+
+# **Equation (1)**
+
+```{r}
+theta_refined <- function(theta_surface, S_polygon, S_total,
+                          H_polygon, H_lowest, H_total,
+                          theta_evpt) {
+  if (H_lowest < 0) {
+    theta_surface * (1 - S_polygon / S_total) *
+      ((H_polygon + abs(H_lowest)) / (abs(H_lowest) * H_total)) -
+      theta_evpt
+  } else {
+    theta_surface * (1 - S_polygon / S_total) *
+      (H_polygon / H_total) -
+      theta_evpt
+  }
+}
+
+```
+
+Example plot: effect of slope on θ_refined
+
+```{r}
+library(ggplot2)
+
+theta_surface <- 0.25      # example m3/m3
+H_lowest      <- 0
+H_total       <- 100
+H_polygon     <- 20
+S_total       <- 100
+theta_evpt    <- 0.01
+
+S_seq <- seq(0, 30, by = 0.5)
+
+theta_vals <- sapply(S_seq, theta_refined,
+                     theta_surface = theta_surface,
+                     S_total = S_total,
+                     H_polygon = H_polygon,
+                     H_lowest = H_lowest,
+                     H_total = H_total,
+                     theta_evpt = theta_evpt)
+
+df1 <- data.frame(S = S_seq, theta_refined = theta_vals)
+
+ggplot(df1, aes(x = S, y = theta_refined)) +
+  geom_line() +
+  labs(x = "Slope (degrees)",
+       y = expression(theta[refined]),
+       title = "Effect of slope on refined surface water content")
+
+```
+
+## Equations (2)-(4)
+
+ET as function of LAI and T.
+
+Equation 2: ET = K_c \* ET_0
+
+Eqation 3: K_c = a + be\^(c\*LAI)
+
+Equation 4: piecewise ET with default a, b, c and ET_0 depending on T
+
+Step 1 (Kc(LAI)):
+
+```{r}
+Kc <- function(LAI, a = 1.1, b = -1.1, c = -1.5) {
+  a + b * exp(c * LAI)
+}
+
+```
+
+Step 2 (ET0(T) from Eq. 4:
+
+```{r}
+ET0 <- function(T) {
+  ifelse(T < 10, 1.5,
+         ifelse(T <= 30, 3.0, 5.5))
+}
+
+```
+
+Step 3 (ET(LAI, T)) from Eq. 4:
+
+```{r}
+ET <- function(LAI, T, a = 1.1, b = -1.1, c = -1.5) {
+  Kc(LAI, a, b, c) * ET0(T)
+}
+
+```
+
+Plot ET vs LAI at a fixed T:
+
+```{r}
+LAI_seq <- seq(0, 6, by = 0.1)
+T_fixed <- 20
+
+ET_vals <- ET(LAI_seq, T_fixed)
+
+df2 <- data.frame(LAI = LAI_seq, ET = ET_vals)
+
+ggplot(df2, aes(x = LAI, y = ET)) +
+  geom_line() +
+  labs(x = "Leaf area index (LAI)",
+       y = "ET (mm/day)",
+       title = "Evapotranspiration vs LAI at 20 °C")
+
+```
+
+Plot ET vs T at a fixed LAI:
+
+```{r}
+T_seq <- seq(0, 40, by = 0.5)
+LAI_fixed <- 3
+
+ET_vals_T <- ET(LAI_fixed, T_seq)
+
+df3 <- data.frame(T = T_seq, ET = ET_vals_T)
+
+ggplot(df3, aes(x = T, y = ET)) +
+  geom_line() +
+  labs(x = "Temperature (°C)",
+       y = "ET (mm/day)",
+       title = "Evapotranspiration vs temperature (LAI = 3)")
+
+```
+
+# Equation (5)
+
+θ_evpt (volumetric loss from ET).
+
+```{r}
+theta_evpt <- function(ET) {
+  ET / (1000 * 0.07)
+}
+
+theta_vals_ET <- theta_evpt(ET_vals_T)
+
+df4 <- data.frame(T = T_seq, theta_evpt = theta_vals_ET)
+
+ggplot(df4, aes(x = T, y = theta_evpt)) +
+  geom_line() +
+  labs(x = "Temperature (°C)",
+       y = expression(theta[evpt]),
+       title = "Volumetric water loss vs temperature (LAI = 3)")
+
+```
+
+# Equation (6)
+
+```{r}
+# Equation 6: total development rate
+r_dev_total <- function(T, psi, food_score,
+                        r_dev_temp_fun,
+                        r_dev_moist_fun) {
+
+  rT  <- r_dev_temp_fun(T)
+  rSM <- r_dev_moist_fun(psi)
+
+  r_total <- food_score * pmin(rT, rSM)
+
+  return(r_total)
+}
+
+
+```
+
+food_score = food score.
+
+r_dev_temp_fun = vector of r_dev,temperature values.
+
+r_dev_moist_fun = vector of r_dev,soil moisture values.
+
+pmin() = element‑wise min(…, …).
+
+psi = soil water potential
+
+Example inputs:
+
+```{r}
+# Example temperature-dependent development rate
+r_dev_temp_fun <- function(T) {
+  rate <- 0.01 * (T - 5) * (25 - T)   # hump-shaped, 0 outside 5–25 °C
+  rate[rate < 0] <- 0
+  return(rate)
+}
+
+# Example soil-moisture-dependent development rate
+r_dev_moist_fun <- function(psi) {
+  # psi = soil water potential; here just a constant rate
+  rate <- rep(0.02, length(psi))
+  return(rate)
+}
+
+
+```
+
+Plot:
+
+```{r}
+library(ggplot2)
+
+# Temperature range for plotting
+T_seq <- seq(0, 30, by = 0.1)
+
+# Keep soil moisture and food score constant for this example
+psi_seq    <- rep(-50, length(T_seq))   # dummy moisture
+food_score <- 1
+
+# Apply Equation 6
+r_total <- r_dev_total(T         = T_seq,
+                       psi       = psi_seq,
+                       food_score = food_score,
+                       r_dev_temp_fun  = r_dev_temp_fun,
+                       r_dev_moist_fun = r_dev_moist_fun)
+
+# Also compute the two component rates so you can see them
+r_T  <- r_dev_temp_fun(T_seq)
+r_SM <- r_dev_moist_fun(psi_seq)
+
+# Prepare data frame for plotting
+df <- data.frame(
+  T    = T_seq,
+  r_T  = r_T,
+  r_SM = r_SM,
+  r_total = r_total
+)
+
+# Plot
+ggplot(df, aes(x = T)) +
+  geom_line(aes(y = r_T,     colour = "r_dev_temperature")) +
+  geom_line(aes(y = r_SM,    colour = "r_dev_soil_moisture")) +
+  geom_line(aes(y = r_total, colour = "r_dev_total"), size = 1) +
+  scale_colour_manual(values = c("r_dev_temperature" = "red",
+                                 "r_dev_soil_moisture" = "blue",
+                                 "r_dev_total" = "black")) +
+  labs(x = "Temperature (°C)",
+       y = "Development rate (1/day)",
+       colour = "Curve",
+       title = "Equation 6 with example r_dev_temp and r_dev_moist")
+
+
+
+```
+
+# Equation 7
+
+```{r}
+library(ggplot2)
+
+# Eq. 7 as given in the paper
+r_LRF <- function(T, t_min, t_opt, t_max, r_max) {
+  num <- (T - t_max) * (T - t_min)^2
+  den <- (t_opt - t_min) *
+    ( (t_opt - t_min) * (T - t_opt) -
+        (t_opt - t_max) * (t_opt + t_min - 2 * T) )
+  r <- r_max * num / den
+  r[T <= t_min | T >= t_max] <- 0
+  r
+}
+
+# Parameters from Table 1 (per day, °C)
+# egg -> juvenile
+rmax_egg <- 0.127
+tmax_egg <- 28.0
+topt_egg <- 26.8
+tmin_egg <- -5.15
+
+# juvenile -> adult
+rmax_juv <- 0.0561
+tmax_juv <- 30.0
+topt_juv <- 21.7
+tmin_juv <- -5.53
+
+# adult -> post-reproduction
+rmax_ad  <- 0.0109
+tmax_ad  <- 30.0
+topt_ad  <- 30.0
+tmin_ad  <- -0.661
+
+# Temperature range
+T_seq <- seq(-10, 35, by = 0.1)
+
+df <- rbind(
+  data.frame(
+    T = T_seq,
+    r = r_LRF(T_seq, tmin_egg, topt_egg, tmax_egg, rmax_egg),
+    stage = "egg→juvenile"
+  ),
+  data.frame(
+    T = T_seq,
+    r = r_LRF(T_seq, tmin_juv, topt_juv, tmax_juv, rmax_juv),
+    stage = "juvenile→adult"
+  ),
+  data.frame(
+    T = T_seq,
+    r = r_LRF(T_seq, tmin_ad, topt_ad, tmax_ad, rmax_ad),
+    stage = "adult→post-reproduction"
+  )
+)
+
+ggplot(df, aes(x = T, y = r, colour = stage)) +
+  geom_line(size = 1) +
+  labs(x = "Temperature (°C)",
+       y = "Development rate (per day)",
+       colour = "Stage",
+       title = "LRF development curves (Eq. 7, Table 1 params)") +
+  theme_minimal()
+
+
+
+```
+
+# Equation 8
+
+A three‑phase, piecewise linear soil‑moisture function for the egg→juvenile development rate
+
+```{r}
+library(ggplot2)
+
+# Eq. 8: soil-moisture development rate, egg -> juvenile
+rate_egg_juv_moist <- function(x) {
+  r <- numeric(length(x))
+
+  # phase 1: constant rate at low suction
+  idx1 <- which(x >= 0 & x < 0.11)
+  r[idx1] <- 0.084
+
+  # phase 2: linear decline with x
+  idx2 <- which(x >= 0.11 & x < 1.88)
+  r[idx2] <- -0.0153 * x[idx2] + 0.0873
+
+  # phase 3 (x >= 1.88): already 0 by initialisation
+  r
+}
+
+
+```
+
+Plot:
+
+```{r}
+# x = soil water potential (MPa, positive scale)
+x_seq <- seq(0, 2.0, by = 0.01)
+
+df_m <- data.frame(
+  x = x_seq,
+  rate = rate_egg_juv_moist(x_seq)
+)
+
+ggplot(df_m, aes(x = x, y = rate)) +
+  geom_line(size = 1) +
+  labs(x = "Soil water potential (MPa, positive scale)",
+       y = "Development rate (per day)",
+       title = "Eq. 8: egg → juvenile development vs soil moisture") +
+  theme_minimal()
+
+```
+
+# Equation 9
+
+The soil‑moisture development function for juvenile→adult
+
+```{r}
+
+
+# Eq. 9: soil-moisture development rate, juvenile -> adult
+rate_juv_ad_moist <- function(x) {
+  r <- numeric(length(x))
+
+  # phase 1: constant rate at low suction
+  idx1 <- which(x >= 0 & x < 0.00262)
+  r[idx1] <- 0.0520
+
+  # phase 2: linear decline
+  idx2 <- which(x >= 0.00262 & x < 0.096)
+  r[idx2] <- -0.427 * x[idx2] + 0.0531
+
+  # phase 3 (x >= 0.096): stays 0
+  r
+}
+
+```
+
+Plot:
+
+```{r}
+x_seq <- seq(0, 0.12, by = 0.0005)  # soil water potential in MPa
+
+df_juv <- data.frame(
+  x = x_seq,
+  rate = rate_juv_ad_moist(x_seq)
+)
+
+ggplot(df_juv, aes(x = x, y = rate)) +
+  geom_line(size = 1) +
+  labs(x = "Soil water potential (MPa, positive scale)",
+       y = "Development rate (per day)",
+       title = "Eq. 9: juvenile → adult development vs soil moisture") +
+  theme_minimal()
+
+```
+
+# Equations (10)-(12)
+
+Temperature and moisture effects on food
+
+```{r}
+A_T_fun <- function(T) {
+  ifelse(T >= 20 & T <= 30, 1,
+         ifelse(T >= 5 & T < 20, 0.6, 0.2))
+}
+
+A_SM_fun <- function(psi) {  # psi = soil water potential (MPa, positive)
+  ifelse(psi < 0.005, 1,
+         ifelse(psi < 0.72, 0.6, 0.2))
+}
+
+A_availability <- function(T, psi) {
+  A_T_fun(T) * A_SM_fun(psi)
+}
+
+```
+
+Plot
+
+```{r}
+library(ggplot2)
+
+# Eq. 10 & 11: temperature factor A_T
+A_T_fun <- function(T) {
+  ifelse(T >= 20 & T <= 30, 1,
+         ifelse(T >= 5 & T < 20, 0.6, 0.2))
+}
+
+# Eq. 12: soil-moisture factor A_SM (psi in MPa, positive)
+A_SM_fun <- function(psi) {
+  ifelse(psi < 0.005, 1,
+         ifelse(psi < 0.72, 0.6, 0.2))
+}
+
+# Combined availability A (Eq. 10)
+A_fun <- function(T, psi) A_T_fun(T) * A_SM_fun(psi)
+
+# ---------- Plot A_T (Eq. 11) ----------
+T_seq <- seq(-5, 35, by = 0.1)
+df_AT <- data.frame(
+  T  = T_seq,
+  AT = A_T_fun(T_seq)
+)
+
+ggplot(df_AT, aes(x = T, y = AT)) +
+  geom_step(direction = "hv", size = 1) +
+  labs(x = "Temperature (°C)",
+       y = "A_T",
+       title = "Eq. 11: temperature factor A_T") +
+  scale_y_continuous(breaks = c(0.2, 0.6, 1.0), limits = c(0, 1.1)) +
+  theme_minimal()
+
+# ---------- Plot A_SM (Eq. 12) ----------
+psi_seq <- seq(0, 1.5, by = 0.001)
+df_ASM <- data.frame(
+  psi = psi_seq,
+  ASM = A_SM_fun(psi_seq)
+)
+
+ggplot(df_ASM, aes(x = psi, y = ASM)) +
+  geom_step(direction = "hv", size = 1) +
+  labs(x = "Soil water potential (MPa, positive)",
+       y = "A_SM",
+       title = "Eq. 12: soil-moisture factor A_SM") +
+  scale_y_continuous(breaks = c(0.2, 0.6, 1.0), limits = c(0, 1.1)) +
+  theme_minimal()
+
+# ---------- Plot A = A_T * A_SM (Eq. 10) ----------
+# Example slice: psi = 0.01 MPa
+psi_example <- 0.01
+
+df_A <- data.frame(
+  T = T_seq,
+  A = A_fun(T_seq, psi_example)
+)
+
+ggplot(df_A, aes(x = T, y = A)) +
+  geom_step(direction = "hv", size = 1) +
+  labs(x = "Temperature (°C)",
+       y = "A",
+       title = paste0("Eq. 10: A(T, psi=", psi_example, " MPa)")) +
+  scale_y_continuous(limits = c(0, 1.1)) +
+  theme_minimal()
+
+```
+
+# Equation 13
+
+```{r}
+library(ggplot2)
+
+# Qualities from the text
+q <- c(yeast = 1.0,
+       fungus = 0.6,
+       organic = 0.6,
+       litter = 0.2)
+
+A <- 1   # fix availability to 1 for plotting Eq. 13
+
+# Vary the fraction of yeast from 0 to 1,
+# split the remaining fraction equally among the other three foods
+w_yeast <- seq(0, 1, by = 0.01)
+
+food_score <- sapply(w_yeast, function(wy) {
+  w_other <- (1 - wy) / 3
+  w <- c(yeast = wy,
+         fungus = w_other,
+         organic = w_other,
+         litter = w_other)
+  A * sum(w * q)
+})
+
+df_fs <- data.frame(
+  w_yeast = w_yeast,
+  food_score = food_score
+)
+
+ggplot(df_fs, aes(x = w_yeast, y = food_score)) +
+  geom_line(size = 1) +
+  labs(x = "Fraction of diet that is yeast (w_yeast)",
+       y = "Food score",
+       title = "Equation 13: food score vs diet composition") +
+  theme_minimal()
+
+```
+
+Food score as a function of temperature and soil moisture:
+
+```{r}
+
+library(ggplot2)
+
+# Eq. 11: A_T(T)
+A_T_fun <- function(T) {
+  ifelse(T >= 20 & T <= 30, 1,
+         ifelse(T >= 5 & T < 20, 0.6, 0.2))
+}
+
+# Eq. 12: A_SM(psi), psi in MPa (positive)
+A_SM_fun <- function(psi) {
+  ifelse(psi < 0.005, 1,
+         ifelse(psi < 0.72, 0.6, 0.2))
+}
+
+# Eq. 10 + 13 for yeast-only diet (w = 1, q = 1) → Food score = A
+Food_score_fun <- function(T, psi) {
+  A_T_fun(T) * A_SM_fun(psi)
+}
+
+# ----- Plot Food score vs temperature for a fixed Mpa -----
+psi_fixed <- 0.01        # MPa
+T_seq     <- seq(-5, 35, by = 0.1)
+
+food_T <- Food_score_fun(T_seq, psi_fixed)
+
+df_T <- data.frame(
+  T          = T_seq,
+  FoodScore  = food_T
+)
+
+ggplot(df_T, aes(x = T, y = FoodScore)) +
+  geom_step(direction = "hv", size = 1) +
+  labs(x = "Temperature (°C)",
+       y = "Food score",
+       title = "Food score from Eqs. 10–13 vs temperature") +
+  ylim(0, 1.1) +
+  theme_minimal()
+
+# ----- Plot Food score vs soil moisture for a fixed T -----
+T_fixed  <- 20
+psi_seq  <- seq(0, 1.5, by = 0.001)
+
+food_psi <- Food_score_fun(T_fixed, psi_seq)
+
+df_psi <- data.frame(
+  psi       = psi_seq,
+  FoodScore = food_psi
+)
+
+ggplot(df_psi, aes(x = psi, y = FoodScore)) +
+  geom_step(direction = "hv", size = 1) +
+  labs(x = "Soil water potential (MPa, positive)",
+       y = "Food score",
+       title = "Food score from Eqs. 10–13 vs soil moisture") +
+  ylim(0, 1.1) +
+  theme_minimal()
+
+
+
+
+```
+
+# Equation 14
+
+```{r}
+
+r_rep_total <- function(T, psi) {
+  FS  <- Food_score_fun(T, psi)               
+  r_T <- rate_rep_temperature(T)
+  r_M <- rate_rep_soil_moisture(psi)
+  FS * pmin(r_T, r_M)
+}
+
+```
+
+# Equation 15
+
+```{r}
+library(ggplot2)
+
+# Correct Eq. 15 implementation
+rate_rep_soil_moisture <- function(x, a = 0.46) {
+  r <- numeric(length(x))
+
+  # Phase 1: constant 12.16 * a, 0 ≤ x < 0.00262 MPa
+  idx1 <- which(x >= 0 & x < 0.00262)
+  r[idx1] <- 12.16 * a
+
+  # Phase 2: linear decline, 0.00262 ≤ x < 0.096 MPa
+  idx2 <- which(x >= 0.00262 & x < 0.096)
+  r[idx2] <- (-131.69 * x[idx2] + 12.51) * a
+
+  # Phase 3: x ≥ 0.096 MPa stays 0
+  r
+}
+
+# Same x-range as before
+x_seq <- seq(0, 0.12, by = 0.0005)
+
+df_rep_moist <- data.frame(
+  x = x_seq,
+  r = rate_rep_soil_moisture(x_seq)
+)
+ggplot(df_rep_moist, aes(x = x, y = r)) +
+  geom_line(size = 1) +
+  labs(x = "Soil water potential x (MPa, positive)",
+       y = "Reproduction rate per day",
+       title = "Eq. 15: r_rep,soil moisture vs soil water potential") +
+  theme_minimal()
+
+
+
+
+```
+
+# Equation 16-17
+
+```{r}
+
+# ---------- Egg stage: Eq. 16 log-logistic (Table 3 params) ----------
+
+# Table 3 parameters for eggs
+c_egg  <- 0.0131   # lower limit
+b_egg  <- 0.9895   # slope
+e_egg  <- 26.76    # median lethal temp (°C)
+
+death_rate_egg <- function(T) {
+  c_egg + (1 - c_egg) / (1 + exp(b_egg * (log(T) - log(e_egg))))
+}
+
+T_seq_egg <- seq(5, 30, by = 0.1)
+
+df_egg <- data.frame(
+  T = T_seq_egg,
+  d = death_rate_egg(T_seq_egg)
+)
+
+ggplot(df_egg, aes(x = T, y = d)) +
+  geom_line(colour = "red", size = 1) +
+  labs(x = "Temperature (°C)",
+       y = "Death rate per day",
+       title = "Eq. 16: egg death rate vs temperature") +
+  theme_minimal()
+
+# ---------- Juvenile stage: quadratic + log-logistic (Table 3) ----------
+
+# Parameters from juvenile row in Table 3
+a_j1 <- -7.98e-10
+b_j1 <- 1.36e-5
+c_j1 <- 2.99e-3
+
+b_j2 <- 0.0047
+e_j2 <- 31.52
+
+death_rate_juv_below20 <- function(T) {
+  a_j1 * T^2 + b_j1 * T + c_j1
+}
+
+death_rate_juv_above20 <- function(T) {
+  0 + 1 / (1 + exp(-b_j2 * (log(T) - log(e_j2))))
+}
+
+death_rate_juv <- function(T) {
+  ifelse(T < 20,
+         death_rate_juv_below20(T),
+         death_rate_juv_above20(T))
+}
+
+T_seq_juv <- seq(5, 35, by = 0.1)
+
+df_juv <- data.frame(
+  T = T_seq_juv,
+  d = death_rate_juv(T_seq_juv)
+)
+
+ggplot(df_juv, aes(x = T, y = d)) +
+  geom_line(colour = "red", size = 1) +
+  labs(x = "Temperature (°C)",
+       y = "Death rate per day",
+       title = "Juvenile death rate vs temperature") +
+  theme_minimal()
+
+# ---------- Adult stage: Eq. 17 log-logistic (Table 3 params) ----------
+
+a_ad <- 0
+b_ad <- 0.000747
+c_ad <- 0.9993
+e_ad <- 31.40   # from log(31.40) term
+
+death_rate_adult <- function(T) {
+  a_ad + c_ad / (1 + exp(-b_ad * (log(T) - log(e_ad))))
+}
+
+T_seq_ad <- seq(5, 35, by = 0.1)
+
+df_ad <- data.frame(
+  T = T_seq_ad,
+  d = death_rate_adult(T_seq_ad)
+)
+
+ggplot(df_ad, aes(x = T, y = d)) +
+  geom_line(colour = "red", size = 1) +
+  labs(x = "Temperature (°C)",
+       y = "Death rate per day",
+       title = "Eq. 17: adult death rate vs temperature") +
+  theme_minimal()
+
+```
